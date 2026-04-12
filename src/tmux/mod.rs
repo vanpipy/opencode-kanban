@@ -4,7 +4,7 @@ use std::env;
 use std::path::Path;
 use std::process::Command;
 
-use anyhow::{Context, Result, anyhow, bail};
+use anyhow::{anyhow, bail, Context, Result};
 use termlauncher::{Application, CustomTerminal, Error as TermlauncherError, Terminal};
 
 const TMUX_SOCKET: &str = "";
@@ -588,6 +588,98 @@ fn list_panes_args(session_name: &str) -> Vec<String> {
     ]
 }
 
+fn split_window_args(target: &str, horizontal: bool) -> Vec<String> {
+    let mut args = vec!["split-window".to_string()];
+    if horizontal {
+        args.push("-h".to_string());
+    } else {
+        args.push("-v".to_string());
+    }
+    args.push("-t".to_string());
+    args.push(target.to_string());
+    args
+}
+
+fn send_keys_args(target: &str, pane: &str, keys: &str) -> Vec<String> {
+    vec![
+        "send-keys".to_string(),
+        "-t".to_string(),
+        format!("{target}:{pane}"),
+        keys.to_string(),
+        "Enter".to_string(),
+    ]
+}
+
+fn select_layout_args(target: &str, layout: Option<&str>) -> Vec<String> {
+    let mut args = vec![
+        "select-layout".to_string(),
+        "-t".to_string(),
+        target.to_string(),
+    ];
+    if let Some(layout) = layout {
+        args.push(layout.to_string());
+    } else {
+        args.push("-u".to_string());
+    }
+    args
+}
+
+fn kill_pane_args(target: &str, pane: &str) -> Vec<String> {
+    vec![
+        "kill-pane".to_string(),
+        "-t".to_string(),
+        format!("{target}:{pane}"),
+    ]
+}
+
+fn has_pane_args(target: &str, pane: &str) -> Vec<String> {
+    vec![
+        "list-panes".to_string(),
+        "-t".to_string(),
+        format!("{target}:{pane}"),
+        "-F".to_string(),
+        "#{pane_id}".to_string(),
+    ]
+}
+
+pub fn tmux_split_window(target: &str, horizontal: bool) -> Command {
+    let mut cmd = tmux_command();
+    cmd.args(split_window_args(target, horizontal));
+    cmd
+}
+
+pub fn tmux_send_keys_to_pane(target: &str, pane: &str, keys: &str) -> Command {
+    let mut cmd = tmux_command();
+    cmd.args(send_keys_args(target, pane, keys));
+    cmd
+}
+
+pub fn tmux_select_layout_lock(target: &str) -> Command {
+    let mut cmd = tmux_command();
+    cmd.args(select_layout_args(target, Some("main-horizontal")));
+    cmd
+}
+
+pub fn tmux_select_layout_undo(target: &str) -> Command {
+    let mut cmd = tmux_command();
+    cmd.args(select_layout_args(target, None));
+    cmd
+}
+
+pub fn tmux_kill_pane(target: &str, pane: &str) -> Command {
+    let mut cmd = tmux_command();
+    cmd.args(kill_pane_args(target, pane));
+    cmd
+}
+
+pub fn tmux_has_pane(target: &str, pane: &str) -> bool {
+    tmux_command()
+        .args(has_pane_args(target, pane))
+        .output()
+        .map(|output| output.status.success())
+        .unwrap_or(false)
+}
+
 fn tmux_socket() -> String {
     if let Ok(socket) = env::var("OPENCODE_KANBAN_TMUX_SOCKET") {
         let trimmed = socket.trim();
@@ -937,5 +1029,56 @@ mod tests {
             .expect("system time should be valid")
             .as_micros();
         format!("tmux-{prefix}-{micros}")
+    }
+
+    #[test]
+    fn test_split_window_args_builder() {
+        // Horizontal split
+        assert_eq!(
+            split_window_args("ok-test", true),
+            vec!["split-window", "-h", "-t", "ok-test"]
+        );
+        // Vertical split
+        assert_eq!(
+            split_window_args("ok-test", false),
+            vec!["split-window", "-v", "-t", "ok-test"]
+        );
+    }
+
+    #[test]
+    fn test_send_keys_args_builder() {
+        assert_eq!(
+            send_keys_args("ok-test", "left", "vim"),
+            vec!["send-keys", "-t", "ok-test:left", "vim", "Enter"]
+        );
+    }
+
+    #[test]
+    fn test_select_layout_args_builder() {
+        assert_eq!(
+            select_layout_args("ok-test", Some("main-horizontal")),
+            vec!["select-layout", "-t", "ok-test", "main-horizontal"]
+        );
+        // None for unlock/undo
+        assert_eq!(
+            select_layout_args("ok-test", None),
+            vec!["select-layout", "-t", "ok-test", "-u"]
+        );
+    }
+
+    #[test]
+    fn test_kill_pane_args_builder() {
+        assert_eq!(
+            kill_pane_args("ok-test", "left"),
+            vec!["kill-pane", "-t", "ok-test:left"]
+        );
+    }
+
+    #[test]
+    fn test_has_pane_args_builder() {
+        assert_eq!(
+            has_pane_args("ok-test", "right"),
+            vec!["list-panes", "-t", "ok-test:right", "-F", "#{pane_id}"]
+        );
     }
 }
