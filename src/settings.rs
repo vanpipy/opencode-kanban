@@ -3,7 +3,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
-use anyhow::{Context, anyhow};
+use anyhow::{anyhow, Context};
 use serde::{Deserialize, Serialize};
 use tracing::warn;
 
@@ -47,6 +47,7 @@ pub struct Settings {
     pub project_order: Vec<String>,
     pub archived_project_paths: Vec<String>,
     pub keybindings: KeybindingsConfig,
+    pub workspace: WorkspaceConfig,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
@@ -55,6 +56,32 @@ pub struct KeybindingsConfig {
     pub global: HashMap<String, Vec<String>>,
     pub project_list: HashMap<String, Vec<String>>,
     pub board: HashMap<String, Vec<String>>,
+}
+
+const DEFAULT_VIM_COMMAND: &str = "vim";
+const DEFAULT_LAYOUT: &str = "main-horizontal";
+const DEFAULT_SPLIT_RATIO: &str = "50";
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WorkspaceConfig {
+    pub auto_start_vim: bool,
+    pub vim_command: String,
+    pub layout: String,
+    pub layout_locked: bool,
+    pub split_ratio: String,
+}
+
+impl Default for WorkspaceConfig {
+    fn default() -> Self {
+        Self {
+            auto_start_vim: false,
+            vim_command: DEFAULT_VIM_COMMAND.to_string(),
+            layout: DEFAULT_LAYOUT.to_string(),
+            layout_locked: true,
+            split_ratio: DEFAULT_SPLIT_RATIO.to_string(),
+        }
+    }
 }
 
 impl Default for Settings {
@@ -76,6 +103,7 @@ impl Default for Settings {
             project_order: Vec::new(),
             archived_project_paths: Vec::new(),
             keybindings: KeybindingsConfig::default(),
+            workspace: WorkspaceConfig::default(),
         }
     }
 }
@@ -360,6 +388,7 @@ mod tests {
         assert!(settings.terminal_launch_args.is_empty());
         assert!(settings.archived_project_paths.is_empty());
         assert_eq!(settings.keybindings, KeybindingsConfig::default());
+        assert_eq!(settings.workspace, WorkspaceConfig::default());
     }
 
     #[test]
@@ -440,6 +469,7 @@ mod tests {
             project_order: vec!["/tmp/demo.sqlite".to_string()],
             archived_project_paths: vec!["/tmp/old.sqlite".to_string()],
             keybindings: KeybindingsConfig::default(),
+            workspace: WorkspaceConfig::default(),
         };
         expected.validate();
 
@@ -470,6 +500,7 @@ mod tests {
             project_order: Vec::new(),
             archived_project_paths: vec!["  /tmp/archived.sqlite  ".to_string(), " ".to_string()],
             keybindings: KeybindingsConfig::default(),
+            workspace: WorkspaceConfig::default(),
         };
 
         settings.validate();
@@ -645,10 +676,9 @@ mod tests {
             .expect("failed to save settings to nested path");
 
         assert!(path.exists());
-        assert!(
-            path.parent()
-                .expect("settings path should have parent")
-                .exists()
-        );
+        assert!(path
+            .parent()
+            .expect("settings path should have parent")
+            .exists());
     }
 }
