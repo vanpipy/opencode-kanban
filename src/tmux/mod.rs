@@ -54,6 +54,13 @@ pub fn tmux_session_exists(session_name: &str) -> bool {
         .unwrap_or(false)
 }
 
+/// Check if a tmux session is active (exists AND has at least one client attached)
+pub fn tmux_session_is_active(session_name: &str) -> bool {
+    tmux_list_sessions()
+        .into_iter()
+        .any(|s| s.name == session_name && s.attached)
+}
+
 pub fn tmux_create_session(
     session_name: &str,
     working_dir: &Path,
@@ -1080,5 +1087,43 @@ mod tests {
             has_pane_args("ok-test", "right"),
             vec!["list-panes", "-t", "ok-test:right", "-F", "#{pane_id}"]
         );
+    }
+
+    #[test]
+    fn test_session_is_active_returns_false_for_nonexistent() {
+        if !tmux_available() {
+            return;
+        }
+        // A random unique name that definitely doesn't exist
+        let nonexistent = unique_session_name("nonexistent-test");
+        assert!(
+            !tmux_session_is_active(&nonexistent),
+            "session_is_active should return false for nonexistent session"
+        );
+    }
+
+    #[test]
+    fn test_session_is_active_returns_false_for_detached_session() {
+        if !tmux_available() {
+            return;
+        }
+        let session_name = unique_session_name("detached-test");
+
+        // Create a session in detached mode (no client attached)
+        tmux_create_session(&session_name, Path::new("."), None)
+            .expect("create session should succeed");
+
+        // Wait for session to be created
+        std::thread::sleep(std::time::Duration::from_millis(100));
+
+        // Should NOT be active since no client is attached
+        let is_active = tmux_session_is_active(&session_name);
+        assert!(
+            !is_active,
+            "newly created detached session should not be active"
+        );
+
+        // Cleanup
+        let _ = tmux_kill_session(&session_name);
     }
 }

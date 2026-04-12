@@ -11,13 +11,22 @@ use crate::db::Database;
 use crate::opencode::{Status, opencode_attach_command};
 use crate::settings::Settings;
 use crate::theme::Theme;
-use crate::tmux::{tmux_select_layout_lock, tmux_send_keys_to_pane, tmux_split_window, PopupThemeStyle};
+use crate::tmux::{tmux_has_pane, tmux_select_layout_lock, tmux_send_keys_to_pane, tmux_split_window, PopupThemeStyle};
 use crate::types::{Repo, SessionTodoItem, Task};
 
 /// Create a tmux split workspace with opencode in left pane and vim in right pane
 fn create_workspace_split(session_name: &str, runtime: &impl RecoveryRuntime) -> Result<()> {
     let settings = Settings::load();
     if !settings.workspace.auto_start_vim {
+        return Ok(());
+    }
+
+    // Check if pane 1 already exists (split was already created)
+    if tmux_has_pane(session_name, "1") {
+        // Split already exists, just ensure layout is locked if configured
+        if settings.workspace.layout_locked {
+            runtime.exec_tmux_command(tmux_select_layout_lock(session_name))?;
+        }
         return Ok(());
     }
 
@@ -125,6 +134,12 @@ fn ensure_task_session_with_runtime(
             .as_deref()
             .map(PathBuf::from)
             .unwrap_or_else(|| PathBuf::from(&repo.path));
+
+        // Create workspace split if needed (idempotent - only creates if pane 1 doesn't exist)
+        if let Err(err) = create_workspace_split(session_name, runtime) {
+            warn!(error = %err, session_name = %session_name, "failed to create workspace split on re-entry");
+        }
+
         return Ok(EnsureTaskSessionOutcome::Ready(EnsureTaskSessionResult {
             session_name: session_name.to_string(),
             working_dir,
