@@ -20,7 +20,8 @@ use opencode_kanban::git::{
 };
 use opencode_kanban::opencode::{OpenCodeBindingState, Status, classify_binding_state};
 use opencode_kanban::tmux::{
-    sanitize_session_name, tmux_create_session, tmux_kill_session, tmux_session_exists,
+    sanitize_session_name, tmux_create_session, tmux_has_pane, tmux_kill_session,
+    tmux_session_exists, tmux_split_window,
 };
 use opencode_kanban::types::{
     SessionState, SessionStatus, SessionStatusError, SessionStatusSource, Task,
@@ -601,5 +602,87 @@ impl Drop for EnvVarGuard {
                 env::remove_var(self.key);
             }
         }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_workspace_attach_creates_split() -> Result<()> {
+    if !tmux_available() {
+        return Ok(());
+    }
+    let _test_guard = INTEGRATION_TEST_LOCK
+        .lock()
+        .expect("integration test lock should not be poisoned");
+
+    let socket = format!("ok-workspace-split-{}", std::process::id());
+    let _socket_guard = EnvVarGuard::set("OPENCODE_KANBAN_TMUX_SOCKET", &socket);
+
+    cleanup_test_tmux_server();
+
+    let fixture = GitFixture::new()?;
+    let session_name = format!("test-workspace-split-{}", std::process::id());
+
+    // Create a basic session with a shell that stays alive (like other integration tests)
+    tmux_create_session(
+        &session_name,
+        fixture.repo_path(),
+        Some("printf \"session ready\\n\"; sleep 30"),
+    )?;
+
+    // Give tmux time to create the session
+    tokio::time::sleep(Duration::from_millis(100)).await;
+
+    assert!(
+        tmux_session_exists(&session_name),
+        "session should exist after creation"
+    );
+
+    // Count panes before split - should be 1
+    let panes_before = count_panes_in_session(&session_name, &socket);
+    assert_eq!(panes_before, 1, "session should have 1 pane before split");
+
+    // Run the split command directly on the session
+    let split_cmd = tmux_split_window(&session_name, true);
+    let output = Command::new(split_cmd.get_program())
+        .args(split_cmd.get_args())
+        .output()
+        .with_context(|| format!("failed to execute split command for {}", session_name))?;
+
+    assert!(
+        output.status.success(),
+        "split command should succeed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    // Give tmux a moment to process the split
+    tokio::time::sleep(Duration::from_millis(100)).await;
+
+    // Count panes after split - should be 2
+    let panes_after = count_panes_in_session(&session_name, &socket);
+    assert_eq!(
+        panes_after, 2,
+        "session should have 2 panes after horizontal split (was {})",
+        panes_before
+    );
+
+    // Cleanup
+    tmux_kill_session(&session_name)?;
+    assert!(!tmux_session_exists(&session_name));
+
+    cleanup_test_tmux_server();
+    Ok(())
+}
+
+/// Count the number of panes in a tmux session's current window
+fn count_panes_in_session(session_name: &str, socket: &str) -> usize {
+    let output = Command::new("tmux")
+        .args(["-L", socket, "list-panes", "-t", session_name, "-F", "#{pane_id}"])
+        .output();
+
+    match output {
+        Ok(output) if output.status.success() => String::from_utf8_lossy(&output.stdout)
+            .lines()
+            .count(),
+        _ => 0,
     }
 }
