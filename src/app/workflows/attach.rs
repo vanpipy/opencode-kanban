@@ -9,9 +9,35 @@ use crate::app::runtime::{RecoveryRuntime, next_available_session_name};
 use crate::app::state::AttachTaskResult;
 use crate::db::Database;
 use crate::opencode::{Status, opencode_attach_command};
+use crate::settings::Settings;
 use crate::theme::Theme;
-use crate::tmux::PopupThemeStyle;
+use crate::tmux::{tmux_select_layout_lock, tmux_send_keys_to_pane, tmux_split_window, PopupThemeStyle};
 use crate::types::{Repo, SessionTodoItem, Task};
+
+/// Create a tmux split workspace with opencode in left pane and vim in right pane
+fn create_workspace_split(session_name: &str, runtime: &impl RecoveryRuntime) -> Result<()> {
+    let settings = Settings::load();
+    if !settings.workspace.auto_start_vim {
+        return Ok(());
+    }
+
+    // Split horizontally - new pane (right) gets pane ID 1
+    runtime.exec_tmux_command(tmux_split_window(session_name, true))?;
+
+    // Send vim command to right pane (pane 1)
+    runtime.exec_tmux_command(tmux_send_keys_to_pane(
+        session_name,
+        "1",
+        &settings.workspace.vim_command,
+    ))?;
+
+    // Lock layout to prevent tmux from auto-rebalancing when panes close
+    if settings.workspace.layout_locked {
+        runtime.exec_tmux_command(tmux_select_layout_lock(session_name))?;
+    }
+
+    Ok(())
+}
 
 pub(crate) fn attach_task_with_runtime(
     db: &Database,
@@ -131,6 +157,12 @@ fn ensure_task_session_with_runtime(
     );
 
     runtime.create_session(&session_name, worktree_path, &command)?;
+
+    // Create workspace split (opencode left pane, vim right pane) if configured
+    if let Err(err) = create_workspace_split(&session_name, runtime) {
+        warn!(error = %err, session_name = %session_name, "failed to create workspace split");
+    }
+
     db.update_task_tmux(
         task.id,
         Some(session_name.clone()),

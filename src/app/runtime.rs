@@ -1,6 +1,7 @@
 //! Runtime traits and implementations for git/tmux operations
 
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
 use anyhow::{Context, Result};
 
@@ -33,6 +34,7 @@ pub trait RecoveryRuntime {
         terminal_executable: Option<&str>,
         terminal_launch_args: &[String],
     ) -> Result<()>;
+    fn exec_tmux_command(&self, cmd: Command) -> Result<()>;
 }
 
 /// Real implementation of RecoveryRuntime using actual git/tmux commands
@@ -81,6 +83,23 @@ impl RecoveryRuntime for RealRecoveryRuntime {
             terminal_executable,
             terminal_launch_args,
         )
+    }
+
+    fn exec_tmux_command(&self, mut cmd: std::process::Command) -> Result<()> {
+        let output = cmd
+            .output()
+            .map_err(anyhow::Error::from)?;
+        if output.status.success() {
+            Ok(())
+        } else {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            anyhow::bail!(
+                "tmux command failed\nstdout: {}\nstderr: {}",
+                stdout,
+                stderr
+            )
+        }
     }
 }
 
@@ -415,6 +434,10 @@ mod tests {
             _terminal_executable: Option<&str>,
             _terminal_launch_args: &[String],
         ) -> Result<()> {
+            Ok(())
+        }
+
+        fn exec_tmux_command(&self, _cmd: std::process::Command) -> Result<()> {
             Ok(())
         }
     }

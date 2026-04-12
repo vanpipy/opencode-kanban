@@ -1027,6 +1027,10 @@ mod tests {
                 .set(self.open_in_new_terminal_calls.get() + 1);
             Ok(())
         }
+
+        fn exec_tmux_command(&self, _cmd: std::process::Command) -> Result<()> {
+            Ok(())
+        }
     }
 
     #[test]
